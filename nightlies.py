@@ -419,6 +419,9 @@ class Repository:
         for branch in self.branches.values():
             if not branch.dir.is_dir():
                 branch.create()
+            elif not self.runner.exec(2, ["git", "-C", branch.dir, "branch", "--show-current"]).stdout.strip():
+                # Reattach worktrees created by versions that used --detach.
+                self.runner.exec(2, ["git", "-C", branch.dir, "checkout", "-B", branch.name, "HEAD"])
             branch.read_metadata()
 
         pr_map = self.list_pr_branches()
@@ -446,6 +449,13 @@ class Repository:
                 elif not self.runner.dryrun:
                     fn.unlink()
         self.runner.exec(2, ["git", "-C", self.checkout, "worktree", "prune"])
+        # A stale local foo prevents Git from creating foo/bar, even after pruning.
+        local = self.runner.exec(2, [
+            "git", "-C", self.checkout, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/",
+        ])
+        for name in local.stdout.decode().splitlines():
+            if name not in self.branches:
+                self.runner.exec(2, ["git", "-C", self.checkout, "branch", "-D", "--", name])
 
     def read(self) -> None:
         self.branches = {}
@@ -561,7 +571,7 @@ class Branch:
     def create(self) -> None:
         relpath = self.dir.relative_to(self.repo.dir)
         self.repo.runner.exec(2, [
-            "git", "-C", self.repo.checkout, "worktree", "add", "--detach",
+            "git", "-C", self.repo.checkout, "worktree", "add", "-B", self.name,
             ".." / relpath, "origin/" + self.name,
         ])
 

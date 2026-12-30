@@ -1189,6 +1189,15 @@ class TestNightlyRunnerHarness(unittest.TestCase):
         self.assertTrue((repo_dir / "main").is_dir())
         self.assertFalse((repo_dir / "feature_2ftest").exists())
 
+    def test_reattach_existing_detached_worktree(self) -> None:
+        self.nightly(repo_updates={}, complete=True)
+        worktree = self.repos_dir / "testrepo" / "main"
+        self.git(["checkout", "--detach"], repo=worktree)
+        self.assertEqual(self.nightly(), [])
+        self.assertEqual(subprocess.check_output(
+            ["git", "branch", "--show-current"], cwd=worktree, text=True
+        ).strip(), "main")
+
     def test_new_slash_branch_works_with_stale_prefix_branch(self) -> None:
         self.create_branch("foo", "foo.txt", "foo\n", "add foo branch")
         first = self.nightly(repo_updates={"branches": "foo"}, complete=True)
@@ -1196,10 +1205,8 @@ class TestNightlyRunnerHarness(unittest.TestCase):
 
         repo_dir = self.repos_dir / "testrepo"
         checkout = repo_dir / ".checkout"
-        self.git(["branch", "foo", "origin/foo"], repo=checkout)
 
-        # Simulate the upstream replacing foo with foo/bar, while the local
-        # branch foo left by an older nightly version remains in .checkout.
+        # Upstream replaces foo with foo/bar while the local foo still exists.
         self.git(["push", "origin", "--delete", "foo"], repo=self.work_dir)
         self.git(["branch", "-D", "foo"], repo=self.work_dir)
         self.git(["checkout", "-b", "foo/bar"], repo=self.work_dir)
@@ -1219,14 +1226,11 @@ class TestNightlyRunnerHarness(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout.strip(),
-            "foo",
+            "",
         )
-        symbolic_head = subprocess.run(
-            ["git", "-C", str(worktree), "symbolic-ref", "--quiet", "HEAD"],
-            capture_output=True,
-            text=True,
-        )
-        self.assertNotEqual(symbolic_head.returncode, 0)
+        self.assertEqual(subprocess.check_output(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=worktree, text=True
+        ).strip(), "foo/bar")
         self.assertEqual(
             subprocess.run(
                 ["git", "-C", str(worktree), "rev-parse", "HEAD"],
@@ -1240,15 +1244,6 @@ class TestNightlyRunnerHarness(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout.strip(),
-        )
-        self.assertEqual(
-            subprocess.run(
-                ["git", "-C", str(checkout), "branch", "--list", "foo/bar"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip(),
-            "",
         )
 
     def test_deleting_branch_removes_worktree_directory(self) -> None:
